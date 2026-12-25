@@ -1,1 +1,96 @@
+name: Build APK
 
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare project directory (ZIP or extracted)
+        id: prep
+        run: |
+          if [ -f "package.json" ]; then
+            echo "workdir=$PWD" >> "$GITHUB_OUTPUT"
+            echo "Using extracted project at repository root."
+          else
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "::error::لم يتم العثور على package.json أو أي ملف .zip في جذر المستودع."
+              exit 1
+            fi
+            echo "Found archive: $ZIP_FILE"
+            mkdir -p "$RUNNER_TEMP/project"
+            unzip -q -o "$ZIP_FILE" -d "$RUNNER_TEMP/project"
+            PKG_PATH=$(find "$RUNNER_TEMP/project" -maxdepth 3 -name "package.json" | head -n 1 || true)
+            if [ -z "$PKG_PATH" ]; then
+              echo "::error::لم يتم العثور على package.json داخل الملف المضغوط."
+              exit 1
+            fi
+            WORKDIR=$(dirname "$PKG_PATH")
+            echo "workdir=$WORKDIR" >> "$GITHUB_OUTPUT"
+            echo "Project prepared at: $WORKDIR"
+          fi
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies & build web bundle
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          npm install
+          npm run build
+          node scripts/android.js
+          npx cap sync android
+
+      - name: Decode signing keystore (if configured)
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: ${{ steps.prep.outputs.workdir }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Collect APK
+        working-directory: ${{ steps.prep.outputs.workdir }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          if [ -n "$KEYSTORE_FILE" ] && [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/app-release-signed.apk"
+          else
+            cp android/app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/"
+          fi
+          ls -lh "$GITHUB_WORKSPACE/out/"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moneybox-apk
+          path: out/*.apk
+          if-no-files-found: error
