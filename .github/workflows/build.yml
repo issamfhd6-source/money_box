@@ -25,7 +25,7 @@ jobs:
             echo "workdir=$PWD" >> "$GITHUB_OUTPUT"
             echo "Using extracted project at repository root."
           else
-            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+            ZIP_FILE=$(ls -1t *.zip 2>/dev/null | head -n 1 || true)
             if [ -z "$ZIP_FILE" ]; then
               echo "::error::لم يتم العثور على package.json أو أي ملف .zip في جذر المستودع."
               exit 1
@@ -92,17 +92,25 @@ jobs:
             ./gradlew assembleDebug
           fi
 
-      - name: Collect APK
+      - name: Collect & verify APK
         working-directory: ${{ steps.prep.outputs.workdir }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
+          RUN_NO="${GITHUB_RUN_NUMBER:-1}"
           if [ -n "$KEYSTORE_FILE" ] && [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/app-release-signed.apk"
+            OUT_APK="$GITHUB_WORKSPACE/out/moneybox-signed-v${RUN_NO}.apk"
+            cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
           elif [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/moneybox-debug.apk"
+            OUT_APK="$GITHUB_WORKSPACE/out/moneybox-debug-v${RUN_NO}.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
           else
             echo "::error::لم يتم العثور على ملف APK الناتج."
             exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            echo "Verifying signature of $OUT_APK ..."
+            "$APKSIGNER" verify --verbose "$OUT_APK"
           fi
           ls -lh "$GITHUB_WORKSPACE/out/"
 
@@ -111,4 +119,4 @@ jobs:
         with:
           name: moneybox-apk
           path: out/*.apk
-          if-no-files-found: error
+          if-no-files-found: error 
