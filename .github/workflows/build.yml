@@ -80,11 +80,17 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Build APK (signed release or installable debug)
         working-directory: ${{ steps.prep.outputs.workdir }}/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          if [ -n "$KEYSTORE_FILE" ]; then
+            echo "Building SIGNED release APK..."
+            ./gradlew assembleRelease
+          else
+            echo "No KEYSTORE_BASE64 secret found -> building installable DEBUG APK..."
+            ./gradlew assembleDebug
+          fi
 
       - name: Collect APK
         working-directory: ${{ steps.prep.outputs.workdir }}
@@ -92,8 +98,11 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out"
           if [ -n "$KEYSTORE_FILE" ] && [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/app-release-signed.apk"
+          elif [ -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/moneybox-debug.apk"
           else
-            cp android/app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/out/"
+            echo "::error::لم يتم العثور على ملف APK الناتج."
+            exit 1
           fi
           ls -lh "$GITHUB_WORKSPACE/out/"
 
